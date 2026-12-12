@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Win Probability</title>
+<style>
+:root{--bg:#f5f6f2;--surface:#fff;--ink:#1b2a22;--muted:#5d6b63;--line:#d9ddd4;--accent:#1f5f46;--c1:#2f7fd1;--c2:#e08a2c}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1713;--surface:#16211b;--ink:#e8eee9;--muted:#9aa9a0;--line:#2b3a31;--accent:#7fd1a6;--c1:#5aa0f0;--c2:#f0a050}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px 0 32px}
+header,.note{padding:0 16px}
+h1{font-size:1.4rem;margin:0 0 2px}.sub{color:var(--muted);margin:0 0 12px}a{color:var(--accent)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+label{font-weight:600;margin-right:6px}
+select,button.btn{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}button.btn{cursor:pointer}
+.note{color:var(--muted);font-size:.85rem;margin-top:10px}
+.card{background:var(--surface);border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:14px;padding:12px 14px}
+.hd{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:start}
+.tm{min-width:0}.tm.r{text-align:right}
+.nm{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
+.sc{color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+.vs{color:var(--muted);font-size:.72rem;text-transform:uppercase;padding-top:6px}
+.c1{color:var(--c1)}.c2{color:var(--c2)}
+svg{width:100%;height:auto;display:block;margin-top:8px}
+.axis{fill:var(--muted);font-size:11px}.band{fill:var(--muted);opacity:.08}.gl{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}.tl{font-size:12px;font-weight:700}.c1t{fill:var(--c1)}.c2t{fill:var(--c2)}.mid{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 4}
+.ln{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.empty{padding:20px 16px;color:var(--muted)}
+.grp{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 4px}.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;font-size:.8rem;font-variant-numeric:tabular-nums}.chip.in{font-weight:600;border-color:var(--ink)}.chip.out{opacity:.6}.chip i{width:9px;height:9px;border-radius:50%;display:inline-block}.zone{fill:hsl(145,55%,45%);opacity:.18}.cut{fill:none;stroke:hsl(145,55%,38%);stroke-width:1.4;stroke-dasharray:5 4}.zl{font-size:11px;font-weight:600;fill:hsl(145,55%,38%)}.pl{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.small{color:var(--muted);font-size:.8rem;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Win probability</h1>
+  <p class="sub"><a href="./">&larr; Season stats</a> &middot; <a href="live.html">Live leaderboard</a> &middot; <span id="season"></span></p>
+  <div class="ctl">
+    <span><label for="week">Week</label><select id="week"></select></span>
+    <span><input type="checkbox" id="auto" checked> <label for="auto" style="font-weight:400">Auto-refresh (60s)</label></span>
+    <button class="btn" id="now">Refresh now</button>
+  </div>
+</header>
+<div id="out"><p class="empty">Loading&hellip;</p></div>
+<p class="note" id="status"></p>
+<script>
+(function(){
+  var API='https://chulentbowl-live.marc-e-blanco.workers.dev', YEAR=2026;
+  var $=function(id){return document.getElementById(id);};
+  var week=null, curWeek=null, timer=null;
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function getJSON(p){return fetch(API+p,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});}
+  function nz(v){return (v===undefined||v===null)?null:Number(v);}
+  function wp(s,o){var v=nz(s.winProbability);if(v===null){var w=nz(o.winProbability);if(w!==null)v=1-w;}return v;}
+  function pc(v){return v===null?'\u2013':Math.round(v*100)+'%';}
+  function live(s){var v=nz(s.totalPointsLive);return v===null?(nz(s.totalPoints)||0):v;}
+
+  function trunc(t,n){t=String(t);return t.length>n?t.slice(0,n-1)+'\u2026':t;}
+  function etLabel(ms){
+    var o={};
+    new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'}).formatToParts(new Date(ms)).forEach(function(x){o[x.type]=x.value;});
+    return [o.weekday,o.hour+(o.minute!=='00'?':'+o.minute:'')+(o.dayPeriod==='AM'?'a':'p')];
+  }
+  // Game windows come from the NFL schedule: kickoffs within 2 hours of a window's first kickoff share that window.
+  // Each window gets the same width on the chart; the time between windows is skipped.
+  function makeAxis(events,pts){
+    var ks=(events||[]).map(function(e){return Date.parse(e.date);}).filter(function(t){return !isNaN(t);}).sort(function(a,b){return a-b;});
+    var G=[];
+    if(ks.length){
+      ks.forEach(function(t){var g=G[G.length-1];if(g&&t-g.s<=7200000)g.last=t;else G.push({s:t,last:t});});
+      G.forEach(function(g,i){g.e=g.last+12600000;if(i+1<G.length&&g.e>G[i+1].s)g.e=G[i+1].s;});
+      // A non-Sunday day with several game windows (like Thanksgiving) becomes one window covering that whole day's games.
+      var M=[];
+      G.forEach(function(g){
+        var o={};
+        new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',weekday:'short'}).formatToParts(new Date(g.s)).forEach(function(x){o[x.type]=x.value;});
+        var key=o.year+o.month+o.day, prev=M[M.length-1];
+        if(prev&&o.weekday!=='Sun'&&prev.key===key){prev.e=g.e;prev.multi=true;}
+        else M.push({s:g.s,e:g.e,key:key,multi:false});
+      });
+      G=M;
+    } else {
+      var a=pts[0].t,b=pts[pts.length-1].t;if(b-a<60000)b=a+60000;G=[{s:a,e:b}];
+    }
+    return {G:G,n:G.length,x:function(t){
+      if(t<=G[0].s)return 0;
+      for(var i=0;i<G.length;i++){
+        if(t<G[i].e)return i+(t-G[i].s)/(G[i].e-G[i].s);
+        if(i+1<G.length&&t<G[i+1].s)return i+1;
+      }
+      return G.length;
+    }};
+  }
+  function chart(pts,nameA,nameB,cA,cB,ax){
+    var W=340,H=250,L=8,R=40,T=22,B=62;
+    if(!pts.length)return '';
+    ax=ax||makeAxis(null,pts);
+    var n=ax.n;
+    function XU(u){return L+(W-L-R)*u/n;} function X(t){return XU(ax.x(t));} function Y(v){return T+(H-T-B)*(1-v);}
+    var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Win probability across the week\u2019s game windows">';
+    for(var i=0;i<n;i+=2)s+='<rect class="band" x="'+XU(i)+'" y="'+Y(1)+'" width="'+(XU(i+1)-XU(i))+'" height="'+(Y(0)-Y(1))+'"/>';
+    [1,0.75,0.25,0].forEach(function(v){s+='<line class="gl" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/>';});
+    s+='<line class="mid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(0.5)+'" y2="'+Y(0.5)+'"/>';
+    [[1,'100%'],[0.5,'50%'],[0,'100%']].forEach(function(k){s+='<text class="axis" x="'+(W-R+5)+'" y="'+(Y(k[0])+4)+'">'+k[1]+'</text>';});
+    s+='<text class="tl" style="fill:'+cA+'" x="'+L+'" y="'+(T-7)+'">'+esc(trunc(nameA,26))+'</text>';
+    s+='<text class="tl" style="fill:'+cB+'" x="'+L+'" y="'+(Y(0)+15)+'">'+esc(trunc(nameB,26))+'</text>';
+    ax.G.forEach(function(g,i){
+      if(i>0)s+='<line class="gl" x1="'+XU(i)+'" x2="'+XU(i)+'" y1="'+Y(1)+'" y2="'+Y(0)+'"/>';
+      var lb=etLabel(g.s);if(g.multi)lb[1]='all day';var cx=(XU(i)+XU(i+1))/2;
+      s+='<text class="axis" x="'+cx+'" y="'+(H-20)+'" text-anchor="middle">'+lb[0]+'</text><text class="axis" x="'+cx+'" y="'+(H-7)+'" text-anchor="middle">'+lb[1]+'</text>';
+    });
+    // one line that changes color depending on which team is ahead
+    var tEnd=pts[pts.length-1].t;
+    var P=[{x:pts[0].t,v:pts[0].a}];
+    for(var j=1;j<pts.length;j++){P.push({x:pts[j].t,v:pts[j-1].a});P.push({x:pts[j].t,v:pts[j].a});}
+    P.push({x:tEnd,v:pts[pts.length-1].a});
+    var segs=[];
+    function add(x1,v1,x2,v2){segs.push({x1:x1,v1:v1,x2:x2,v2:v2,c:((v1+v2)/2>=0.5)?cA:cB});}
+    for(var m=0;m<P.length-1;m++){
+      var u=P[m],w=P[m+1];
+      if((u.v-0.5)*(w.v-0.5)<0){add(u.x,u.v,w.x,0.5);add(w.x,0.5,w.x,w.v);}else add(u.x,u.v,w.x,w.v);
+    }
+    var cur=null,dd='';
+    function flush(){if(cur)s+='<path class="ln" style="stroke:'+cur+'" d="'+dd+'"/>';}
+    segs.forEach(function(g){
+      if(g.c!==cur){flush();cur=g.c;dd='M'+X(g.x1).toFixed(1)+' '+Y(g.v1).toFixed(1);}
+      dd+=' L'+X(g.x2).toFixed(1)+' '+Y(g.v2).toFixed(1);
+    });
+    flush();
+    if(pts.length===1){var p=pts[0];s+='<circle cx="'+X(p.t)+'" cy="'+Y(p.a)+'" r="4" fill="'+(p.a>=0.5?cA:cB)+'"/>';}
+    return s+'</svg>';
+  }
+
+  // Sixth graph: every team's projected score, with the area above the 5th-highest projection shaded.
+  function projChart(series,ids,colorOf,ax){
+    var W=340,H=250,L=32,R=8,T=14,B=44,NB=5;
+    ax=ax||makeAxis(null,series);
+    var n=ax.n;
+    function XU(u){return L+(W-L-R)*u/n;} function X(t){return XU(ax.x(t));}
+    var lo=1e9,hi=-1e9;
+    series.forEach(function(sn){ids.forEach(function(id){var v=sn.p[id];if(v!==undefined){lo=Math.min(lo,v);hi=Math.max(hi,v);}});});
+    var step=(hi-lo)>80?20:10;
+    lo=Math.floor((lo-2)/step)*step;hi=Math.ceil((hi+2)/step)*step;if(hi<=lo)hi=lo+step;
+    function Y(v){return T+(H-T-B)*(1-(v-lo)/(hi-lo));}
+    var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Projected score of every team across the week\u2019s game windows, with the top five projections shaded">';
+    for(var i=0;i<n;i+=2)s+='<rect class="band" x="'+XU(i)+'" y="'+Y(hi)+'" width="'+(XU(i+1)-XU(i))+'" height="'+(Y(lo)-Y(hi))+'"/>';
+    for(var v=lo;v<=hi;v+=step)s+='<line class="gl" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/><text class="axis" x="'+(L-5)+'" y="'+(Y(v)+4)+'" text-anchor="end">'+v+'</text>';
+    var k=series.length;
+    // cutoff = 5th-highest projection at each moment
+    var cuts=series.map(function(sn){
+      var vs=ids.map(function(id){return sn.p[id];}).filter(function(x){return x!==undefined;}).sort(function(a,b){return b-a;});
+      return vs.length?vs[Math.min(NB-1,vs.length-1)]:null;
+    });
+    if(k>1){
+      var B2=[];
+      for(var q=0;q<k;q++){B2.push([series[q].t,cuts[q]]);B2.push([q+1<k?series[q+1].t:series[q].t,cuts[q]]);}
+      var poly='M'+X(series[0].t).toFixed(1)+' '+Y(hi).toFixed(1)+' H'+X(series[k-1].t).toFixed(1);
+      for(var r=B2.length-1;r>=0;r--)poly+=' L'+X(B2[r][0]).toFixed(1)+' '+Y(B2[r][1]).toFixed(1);
+      s+='<path class="zone" d="'+poly+' Z"/>';
+      var cd='M'+X(B2[0][0]).toFixed(1)+' '+Y(B2[0][1]).toFixed(1);
+      for(var r2=1;r2<B2.length;r2++)cd+=' L'+X(B2[r2][0]).toFixed(1)+' '+Y(B2[r2][1]).toFixed(1);
+      s+='<path class="cut" d="'+cd+'"/>';
+    }
+    s+='<text class="zl" x="'+(L+5)+'" y="'+(T+12)+'">Bonus win zone</text>';
+    ax.G.forEach(function(g,i){
+      if(i>0)s+='<line class="gl" x1="'+XU(i)+'" x2="'+XU(i)+'" y1="'+Y(hi)+'" y2="'+Y(lo)+'"/>';
+      var lb=etLabel(g.s);if(g.multi)lb[1]='all day';var cx=(XU(i)+XU(i+1))/2;
+      s+='<text class="axis" x="'+cx+'" y="'+(H-20)+'" text-anchor="middle">'+lb[0]+'</text><text class="axis" x="'+cx+'" y="'+(H-7)+'" text-anchor="middle">'+lb[1]+'</text>';
+    });
+    var last=series[k-1].p;
+    var order=ids.slice().sort(function(a,b){return (last[b]||0)-(last[a]||0);});
+    var top={};order.slice(0,NB).forEach(function(id){top[id]=1;});
+    var lines=ids.map(function(id){
+      var d='';
+      series.forEach(function(sn,i){var x=X(sn.t).toFixed(1),y=Y(sn.p[id]).toFixed(1);d+=i?(' H'+x+' V'+y):('M'+x+' '+y);});
+      return {id:id,d:d,top:!!top[id]};
+    }).sort(function(a,b){return a.top-b.top;});
+    lines.forEach(function(l){
+      s+='<path class="pl" d="'+l.d+'" style="stroke:'+colorOf(l.id)+';stroke-width:'+(l.top?2.4:1.4)+';opacity:'+(l.top?1:0.45)+'"/>';
+      if(k===1)s+='<circle cx="'+X(series[0].t).toFixed(1)+'" cy="'+Y(series[0].p[l.id]).toFixed(1)+'" r="3.5" style="fill:'+colorOf(l.id)+'"/>';
+    });
+    return {svg:s+'</svg>',order:order,last:last};
+  }
+
+  function render(d,h,sb){
+    var teams={};
+    (d.teams||[]).forEach(function(t){teams[t.id]=t.name||((t.location||'')+' '+(t.nickname||'')).trim()||('Team '+t.id);});
+    var ms=(d.schedule||[]).filter(function(m){return m.matchupPeriodId===week&&m.home&&m.away;});
+    if(!ms.length){$('out').innerHTML='<p class="empty">No matchups found for this week.</p>';return;}
+    var tl=d.teams||[];
+    function col(id){var i=tl.findIndex(function(t){return String(t.id)===String(id);});return i<0?'#888':'hsl('+Math.round(i*360/tl.length)+',65%,52%)';}
+    var snaps=(h&&h.snaps)||[], html='', anyHist=false;
+    var evs=(sb&&sb.events)||[];
+    ms.forEach(function(m){
+      var hid=m.home.teamId, aid=m.away.teamId;
+      var pH=wp(m.home,m.away), pA=wp(m.away,m.home);
+      var pts=[];
+      snaps.forEach(function(sn){
+        for(var i=0;i<sn.m.length;i++){var e=sn.m[i];
+          if(e[0]===hid&&e[1]===aid&&e[2]!==null&&e[3]!==null){pts.push({t:sn.t,a:e[2],b:e[3]});break;}}
+      });
+      if(pts.length)anyHist=true;
+      if(week===curWeek&&pH!==null&&pA!==null&&(!pts.length||Date.now()-pts[pts.length-1].t>30000))pts.push({t:Date.now(),a:pH,b:pA});
+      var cH=col(hid), cAw=col(aid);
+      var hn=esc(teams[hid]||('Team '+hid)), an=esc(teams[aid]||('Team '+aid));
+      html+='<div class="card"><div class="hd">'
+        +'<div class="tm"><div class="nm" style="color:'+cH+'" title="'+hn+'">'+hn+'</div><div class="pc" style="color:'+cH+'">'+pc(pH)+'</div><div class="sc">'+live(m.home).toFixed(2)+' pts</div></div>'
+        +'<div class="vs">vs</div>'
+        +'<div class="tm r"><div class="nm" style="color:'+cAw+'" title="'+an+'">'+an+'</div><div class="pc" style="color:'+cAw+'">'+pc(pA)+'</div><div class="sc">'+live(m.away).toFixed(2)+' pts</div></div></div>'
+        +(pts.length?chart(pts,hn,an,cH,cAw,pts.length?makeAxis(evs,pts):null):'<p class="small">Win probability is not available for this matchup yet.</p>')
+        +(pts.length===1&&week!==curWeek?'<p class="small">No history was recorded for this week.</p>':'')
+        +(pts.length<=1&&week===curWeek?'<p class="small">History builds up as the week goes on.</p>':'')
+        +'</div>';
+    });
+    // ----- sixth graph: all teams' projected scores and the bonus-win zone -----
+    (function(){
+      var ids=[];ms.forEach(function(m){ids.push(m.home.teamId,m.away.teamId);});
+      function projOfSide(sd){var v=nz(sd.totalProjectedPointsLive);return v===null?nz(sd.totalProjectedPoints):v;}
+      var series=[],carry={};
+      snaps.forEach(function(sn){
+        var got=false;
+        sn.m.forEach(function(e){if(e.length>=8&&e[6]!==null&&e[6]!==undefined&&e[7]!==null&&e[7]!==undefined){carry[e[0]]=e[6];carry[e[1]]=e[7];got=true;}});
+        if(got&&ids.every(function(id){return carry[id]!==undefined;})){var p={};ids.forEach(function(id){p[id]=carry[id];});series.push({t:sn.t,p:p});}
+      });
+      if(week===curWeek){
+        var lp={},ok=true;
+        ms.forEach(function(m){var a=projOfSide(m.home),b=projOfSide(m.away);if(a===null||b===null)ok=false;else{lp[m.home.teamId]=a;lp[m.away.teamId]=b;}});
+        if(ok&&(!series.length||Date.now()-series[series.length-1].t>30000))series.push({t:Date.now(),p:lp});
+      }
+      var body;
+      if(!series.length){
+        body='<p class="small">Projected scores are not available for this week. They are saved from now on, so earlier weeks stay empty.</p>';
+      } else {
+        var res=projChart(series,ids,col,makeAxis(evs,series));
+        var chip=function(id,r,c){return '<span class="chip '+c+'"><i style="background:'+col(id)+'"></i>'+r+'. '+esc(teams[id]||('Team '+id))+' '+res.last[id].toFixed(1)+'</span>';};
+        body=res.svg+'<div class="grp">In the top 5 now</div><div class="chips">'+res.order.slice(0,5).map(function(id,i){return chip(id,i+1,'in');}).join('')+'</div>'
+          +'<div class="grp">Outside the top 5</div><div class="chips">'+res.order.slice(5).map(function(id,i){return chip(id,i+6,'out');}).join('')+'</div>'
+          +(series.length===1?'<p class="small">More points appear as the week goes on.</p>':'');
+      }
+      html+='<div class="card"><div class="nm" style="font-size:1rem">Bonus win race</div><div class="small" style="margin:2px 0 0">Each line is a team\u2019s projected score. The shaded area is the top 5 projections, which earn the bonus win.</div>'+body+'</div>';
+    })();
+    $('out').innerHTML=html;
+    $('status').textContent='Last updated '+new Date().toLocaleTimeString()+(anyHist?'':' \u00B7 No saved history for this week.')+' \u00B7 Win probability comes from ESPN and is saved every few minutes while games are on.';
+  }
+  function load(){
+    var q='/league?year='+YEAR+'&view=mMatchupScore&view=mScoreboard&view=mTeam'+(week?'&scoringPeriodId='+week:'');
+    getJSON(q).then(function(d){
+      if(!week){
+        week=curWeek=d.scoringPeriodId||1;
+        var s=$('week');if(!s.options.length){for(var i=1;i<=18;i++){var o=document.createElement('option');o.value=i;o.textContent='Week '+i;s.appendChild(o);}}
+        s.value=week;
+      }
+      return Promise.all([d,getJSON('/history?year='+YEAR+'&week='+week).catch(function(){return {snaps:[]};}),getJSON('/scoreboard?year='+YEAR+'&week='+week).catch(function(){return null;})]);
+    }).then(function(r){render(r[0],r[1],r[2]);}).catch(function(e){
+      $('out').innerHTML='<p class="empty">Could not load data ('+esc(e.message)+'). Try again in a moment.</p>';
+    });
+  }
+  function schedule(){clearInterval(timer);if($('auto').checked)timer=setInterval(function(){if(!document.hidden)load();},60000);}
+  $('season').textContent=YEAR+' season';
+  $('week').addEventListener('change',function(){week=+$('week').value;load();});
+  $('auto').addEventListener('change',schedule);
+  $('now').addEventListener('click',load);
+  schedule();load();
+})();
+</script>
+</body>
+</html>
